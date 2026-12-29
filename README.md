@@ -75,8 +75,18 @@ mounts read-only at `/config/endpoints.txt`; dedupe state and history
 live in a named volume at `/data`, because losing state means
 re-alerting every rung on restart.
 
+Add `-serve :8080` (requires `-state`) for the ops dashboard: current
+level per endpoint worst-first, counts by level, owner, expiry, and
+recent scan history, at `http://localhost:8080`. It reads the state
+file on every request, so it works alongside `-watch` in one process
+or standalone against a state file another process writes:
+
+```bash
+lightkeeper -state /var/lib/lightkeeper/state.json -serve :8080
+```
+
 Not built yet: real inventory lookup (LDAP/CMDB) behind the ownership
-routing, and the dashboard. Those are the roadmap below.
+routing. That is the roadmap below.
 
 ## The alert ladder
 
@@ -134,4 +144,4 @@ pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 - [x] Ownership routing per endpoint (owner + per-team webhook)
 - [ ] Inventory lookup (LDAP/CMDB) replacing the endpoint file as source of truth
 - [x] Container image and compose file for -watch mode
-- [ ] Ops dashboard: scan health, expiry timeline, per-team views
+- [x] Ops dashboard: worst-first endpoints, counts, owners, scan history

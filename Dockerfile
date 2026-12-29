@@ -20,6 +20,7 @@ COPY --from=build /lightkeeper /lightkeeper
 # dedupe state and scan history (mount a volume so it survives
 # restarts; without it every restart re-alerts).
 VOLUME ["/data"]
+EXPOSE 8080
 USER nonroot:nonroot
 ENTRYPOINT ["/lightkeeper"]
 CMD ["-f", "/config/endpoints.txt", "-state", "/data/state.json", "-watch", "24h"]

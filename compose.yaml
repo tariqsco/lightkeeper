@@ -2,6 +2,8 @@ services:
   lightkeeper:
     build: .
     restart: unless-stopped
+    ports:
+      - "8080:8080"
     volumes:
       # Your endpoint list, read-only. Edit examples/endpoints.txt or
       # point this at your own file.
@@ -18,6 +20,8 @@ services:
       - 24h
       - -webhook
       - ${LIGHTKEEPER_WEBHOOK:-}
+      - -serve
+      - :8080
 
 volumes:
   lightkeeper-state:

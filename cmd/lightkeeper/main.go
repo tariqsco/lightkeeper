@@ -26,6 +26,7 @@ import (
 
 	"github.com/tariqsco/lightkeeper/pkg/alert"
 	"github.com/tariqsco/lightkeeper/pkg/certscan"
+	"github.com/tariqsco/lightkeeper/pkg/dashboard"
 	"github.com/tariqsco/lightkeeper/pkg/store"
 )
 
@@ -42,6 +43,7 @@ func main() {
 	statePath := flag.String("state", "", "state file for alert dedupe and scan history (created if missing)")
 	watch := flag.Duration("watch", 0, "rescan on this interval instead of running once, e.g. -watch 24h")
 	webhook := flag.String("webhook", "", "POST alert notifications as JSON {\"text\": ...} to this URL (Slack-compatible)")
+	serve := flag.String("serve", "", "serve the ops dashboard on this address, e.g. -serve :8080 (requires -state)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: lightkeeper [flags] <host[:port]> [host[:port]...]\n")
 		fmt.Fprintf(os.Stderr, "       lightkeeper -f endpoints.txt\n\n")
@@ -59,7 +61,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "lightkeeper:", err)
 		os.Exit(2)
 	}
-	if len(targets) == 0 {
+	if *serve != "" && *statePath == "" {
+		fmt.Fprintln(os.Stderr, "lightkeeper: -serve requires -state (the dashboard reads the state file)")
+		os.Exit(2)
+	}
+	if len(targets) == 0 && *serve == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -89,16 +95,43 @@ func main() {
 		return report(os.Stdout, results, now)
 	}
 
-	if *watch <= 0 {
+	if *watch <= 0 && *serve == "" {
 		os.Exit(run())
 	}
 
-	// Scheduled mode: scan now, then on every interval until
-	// interrupted. Pair with -state so repeat scans dedupe alerts
-	// instead of re-notifying the same rung every cycle.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *serve != "" {
+		server := &http.Server{Addr: *serve, Handler: dashboard.Handler(*statePath)}
+		go func() {
+			<-ctx.Done()
+			_ = server.Shutdown(context.Background())
+		}()
+		go func() {
+			fmt.Fprintln(os.Stderr, "lightkeeper: dashboard on", *serve)
+			if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				fmt.Fprintln(os.Stderr, "lightkeeper: dashboard:", err)
+				stop()
+			}
+		}()
+	}
+
+	if len(targets) == 0 {
+		// Dashboard-only mode: serve state another process writes.
+		<-ctx.Done()
+		return
+	}
+
+	// Scan once now. With -watch, rescan on every interval until
+	// interrupted; pair with -state so repeat scans dedupe alerts
+	// instead of re-notifying the same rung every cycle. Without
+	// -watch this is dashboard mode: one scan, then serve.
 	run()
+	if *watch <= 0 {
+		<-ctx.Done()
+		return
+	}
 	ticker := time.NewTicker(*watch)
 	defer ticker.Stop()
 	for {
@@ -121,6 +154,8 @@ func notify(results []result, st *store.Store, webhook string, now time.Time) {
 			key = r.summary.Endpoint
 		}
 		decision := alert.Decide(st.Endpoints[key], r.summary, r.err, now)
+		decision.Next.Endpoint = key
+		decision.Next.Owner = r.target.Owner
 		st.Endpoints[key] = decision.Next
 
 		record := store.Record{Time: now, Endpoint: key, Notified: decision.Notify}
