@@ -76,3 +76,15 @@ func Classify(now, notAfter time.Time) Level {
 		return LevelOK
 	}
 }
+
+// ParseLevel converts a level's String form back to a Level. Unknown
+// strings parse as LevelOK; persisted state only ever holds values
+// String produced.
+func ParseLevel(s string) Level {
+	for level := LevelOK; level <= LevelExpired; level++ {
+		if level.String() == s {
+			return level
+		}
+	}
+	return LevelOK
+}

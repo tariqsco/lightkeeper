@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lightkeeper</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Lightkeeper</h1>
+  <p class="sub">Certificate expiry, worst first. <span id="updated"></span></p>
+  <div id="counts" class="counts"></div>
+</header>
+
+<main>
+  <section aria-labelledby="endpoints-heading">
+    <h2 id="endpoints-heading">Endpoints</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Level</th>
+            <th>Endpoint</th>
+            <th>Owner</th>
+            <th>Expires</th>
+            <th>Remaining</th>
+            <th>Last scan</th>
+          </tr>
+        </thead>
+        <tbody id="endpoints-body"></tbody>
+      </table>
+    </div>
+    <p id="endpoints-empty" class="empty" hidden>No scans recorded yet. Run a scan with -state first.</p>
+  </section>
+
+  <section aria-labelledby="history-heading">
+    <h2 id="history-heading">Recent scans</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Endpoint</th>
+            <th>Level</th>
+            <th>Notified</th>
+          </tr>
+        </thead>
+        <tbody id="history-body"></tbody>
+      </table>
+    </div>
+    <p id="history-empty" class="empty" hidden>No scan history yet.</p>
+  </section>
+</main>
+
+<p id="error" class="error" hidden></p>
+<script src="app.js"></script>
+</body>
+</html>

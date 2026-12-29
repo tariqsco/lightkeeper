@@ -19,6 +19,9 @@ import (
 // for the same certificate at the same ladder rung.
 type State struct {
 	Endpoint string `json:"endpoint"`
+	// Owner is the responsible team from the endpoint file, persisted
+	// so the dashboard can group by owner without re-reading config.
+	Owner string `json:"owner,omitempty"`
 	// Cert identity. A renewed certificate has a new serial and expiry,
 	// which resets the alerted level: warnings for the old cert say
 	// nothing about the new one.
@@ -110,10 +113,5 @@ func Decide(prev State, summary certscan.CertSummary, scanErr error, now time.Ti
 }
 
 func parseLevel(s string) certscan.Level {
-	for level := certscan.LevelOK; level <= certscan.LevelExpired; level++ {
-		if level.String() == s {
-			return level
-		}
-	}
-	return certscan.LevelOK
+	return certscan.ParseLevel(s)
 }
