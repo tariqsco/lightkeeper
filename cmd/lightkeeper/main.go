@@ -9,18 +9,24 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"sync"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
+	"github.com/tariqsco/lightkeeper/pkg/alert"
 	"github.com/tariqsco/lightkeeper/pkg/certscan"
+	"github.com/tariqsco/lightkeeper/pkg/store"
 )
 
 type result struct {
@@ -33,6 +39,9 @@ func main() {
 	timeout := flag.Duration("timeout", 10*time.Second, "per-endpoint dial timeout")
 	file := flag.String("f", "", "endpoint file, one host[:port] per line (# comments allowed); - reads stdin")
 	jsonOut := flag.Bool("json", false, "print results as JSON instead of a table")
+	statePath := flag.String("state", "", "state file for alert dedupe and scan history (created if missing)")
+	watch := flag.Duration("watch", 0, "rescan on this interval instead of running once, e.g. -watch 24h")
+	webhook := flag.String("webhook", "", "POST alert notifications as JSON {\"text\": ...} to this URL (Slack-compatible)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: lightkeeper [flags] <host[:port]> [host[:port]...]\n")
 		fmt.Fprintf(os.Stderr, "       lightkeeper -f endpoints.txt\n\n")
@@ -55,12 +64,127 @@ func main() {
 		os.Exit(2)
 	}
 
-	results := scanAll(endpoints, *timeout)
-	now := time.Now()
-	if *jsonOut {
-		os.Exit(reportJSON(os.Stdout, results, now))
+	var st *store.Store
+	if *statePath != "" {
+		var err error
+		st, err = store.Load(*statePath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "lightkeeper:", err)
+			os.Exit(2)
+		}
 	}
-	os.Exit(report(os.Stdout, results, now))
+
+	run := func() int {
+		results := scanAll(endpoints, *timeout)
+		now := time.Now()
+		if st != nil {
+			notify(results, st, *webhook, now)
+			if err := st.Save(); err != nil {
+				fmt.Fprintln(os.Stderr, "lightkeeper: save state:", err)
+			}
+		}
+		if *jsonOut {
+			return reportJSON(os.Stdout, results, now)
+		}
+		return report(os.Stdout, results, now)
+	}
+
+	if *watch <= 0 {
+		os.Exit(run())
+	}
+
+	// Scheduled mode: scan now, then on every interval until
+	// interrupted. Pair with -state so repeat scans dedupe alerts
+	// instead of re-notifying the same rung every cycle.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	run()
+	ticker := time.NewTicker(*watch)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+// notify applies alert dedupe against the persisted state, records
+// history, and sends notifications for the scans that earned one.
+// Alert lines go to stderr so -json stdout stays machine-readable.
+func notify(results []result, st *store.Store, webhook string, now time.Time) {
+	for _, r := range results {
+		key := r.endpoint
+		if r.err == nil {
+			key = r.summary.Endpoint
+		}
+		decision := alert.Decide(st.Endpoints[key], r.summary, r.err, now)
+		st.Endpoints[key] = decision.Next
+
+		record := store.Record{Time: now, Endpoint: key, Notified: decision.Notify}
+		if r.err != nil {
+			record.Level = "ERROR"
+			record.Error = r.err.Error()
+		} else {
+			record.Level = r.summary.Level(now).String()
+			record.NotAfter = r.summary.NotAfter.Format(time.RFC3339)
+		}
+		st.Append(record)
+
+		if !decision.Notify {
+			continue
+		}
+		message := alertMessage(decision.Kind, r, now)
+		fmt.Fprintln(os.Stderr, message)
+		if webhook != "" {
+			if err := postWebhook(webhook, message); err != nil {
+				fmt.Fprintln(os.Stderr, "lightkeeper: webhook:", err)
+			}
+		}
+	}
+}
+
+func alertMessage(kind alert.Kind, r result, now time.Time) string {
+	switch kind {
+	case alert.KindError:
+		return fmt.Sprintf("[ERROR] %s: scan failed: %v", r.endpoint, r.err)
+	case alert.KindResolved:
+		return fmt.Sprintf("[RESOLVED] %s: certificate healthy again, expires %s",
+			r.summary.Endpoint, r.summary.NotAfter.Format("2006-01-02"))
+	default:
+		return fmt.Sprintf("[%s] %s: certificate expires %s (%s remaining), issuer %s",
+			r.summary.Level(now), r.summary.Endpoint,
+			r.summary.NotAfter.Format("2006-01-02"),
+			formatRemaining(r.summary.Remaining(now)), r.summary.Issuer)
+	}
+}
+
+// postWebhook sends a Slack-compatible {"text": ...} payload, which
+// most chat and paging tools accept as-is.
+func postWebhook(url, message string) error {
+	payload, err := json.Marshal(map[string]string{"text": message})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook returned %s", resp.Status)
+	}
+	return nil
 }
 
 // scanAll fetches every endpoint concurrently. A fleet scan is bounded
