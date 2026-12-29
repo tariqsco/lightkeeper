@@ -15,7 +15,15 @@ Working now: the scan core and a CLI over it.
 
 ```bash
 go run ./cmd/lightkeeper google.com github.com expired.badssl.com
+go run ./cmd/lightkeeper -f examples/endpoints.txt
+go run ./cmd/lightkeeper -f endpoints.txt -json   # for cron and pipelines
 ```
+
+The endpoint file is one `host[:port]` per line, with `#` comments
+allowed, and `-f -` reads stdin. Positional args and file entries merge,
+duplicates are scanned once. `-json` emits the same sorted results as
+JSON, with the ladder level and remaining seconds precomputed so
+consumers do not reimplement the ladder.
 
 Output looks like:
 
@@ -68,14 +76,15 @@ already `WARN-30D`, because that is when the first warning should fire.
 ## Layout
 
 ```
-cmd/lightkeeper/   CLI: concurrent scan, sorted report, exit codes
+cmd/lightkeeper/   CLI: concurrent scan, sorted table/JSON report, exit codes
+examples/          sample endpoint file
 pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 ```
 
 ## Roadmap
 
 - [x] Scan core: fetch, classify, CLI
-- [ ] Endpoint list from a file, JSON output
+- [x] Endpoint list from a file, JSON output
 - [ ] Scheduled scans with persisted history
 - [ ] Alert dedupe: one warning per rung, not one per scan
 - [ ] Ownership routing via inventory (LDAP/CMDB) to Slack/email/on-call
