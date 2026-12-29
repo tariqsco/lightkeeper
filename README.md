@@ -21,7 +21,18 @@ go run ./cmd/lightkeeper -f endpoints.txt -json   # for cron and pipelines
 
 The endpoint file is one `host[:port]` per line, with `#` comments
 allowed, and `-f -` reads stdin. Positional args and file entries merge,
-duplicates are scanned once. `-json` emits the same sorted results as
+duplicates are scanned once. Lines can carry ownership routing:
+
+```
+api.example.com owner=platform webhook=https://hooks.slack.com/services/...
+web.example.com owner=web-team
+```
+
+`owner=` names the responsible team (shown in output and alerts);
+`webhook=` sends that endpoint's alerts to the team's channel instead
+of the global `-webhook`. Unknown attributes are an error, because a
+typo that silently unroutes alerts is worse than failing loudly. The
+file is the CMDB until a real inventory source exists. `-json` emits the same sorted results as
 JSON, with the ladder level and remaining seconds precomputed so
 consumers do not reimplement the ladder.
 
@@ -53,8 +64,8 @@ and once when a certificate recovers or is renewed. Notifications go
 to stderr and, with `-webhook`, as Slack-compatible `{"text": ...}`
 JSON. The state file also keeps scan history (last 1000 records).
 
-Not built yet: inventory/ownership lookup and per-team routing,
-dashboard. Those are the roadmap below.
+Not built yet: real inventory lookup (LDAP/CMDB) behind the ownership
+routing, and the dashboard. Those are the roadmap below.
 
 ## The alert ladder
 
@@ -109,5 +120,6 @@ pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 - [x] Endpoint list from a file, JSON output
 - [x] Scheduled scans with persisted history
 - [x] Alert dedupe: one warning per rung, not one per scan
-- [ ] Ownership routing via inventory (LDAP/CMDB) to Slack/email/on-call
+- [x] Ownership routing per endpoint (owner + per-team webhook)
+- [ ] Inventory lookup (LDAP/CMDB) replacing the endpoint file as source of truth
 - [ ] Ops dashboard: scan health, expiry timeline, per-team views
