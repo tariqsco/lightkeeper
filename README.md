@@ -64,6 +64,17 @@ and once when a certificate recovers or is renewed. Notifications go
 to stderr and, with `-webhook`, as Slack-compatible `{"text": ...}`
 JSON. The state file also keeps scan history (last 1000 records).
 
+Run it as a container with the included compose file:
+
+```bash
+LIGHTKEEPER_WEBHOOK=https://hooks.slack.com/services/... docker compose up -d
+```
+
+The image is a static binary on distroless nonroot. The endpoint file
+mounts read-only at `/config/endpoints.txt`; dedupe state and history
+live in a named volume at `/data`, because losing state means
+re-alerting every rung on restart.
+
 Not built yet: real inventory lookup (LDAP/CMDB) behind the ownership
 routing, and the dashboard. Those are the roadmap below.
 
@@ -122,4 +133,5 @@ pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 - [x] Alert dedupe: one warning per rung, not one per scan
 - [x] Ownership routing per endpoint (owner + per-team webhook)
 - [ ] Inventory lookup (LDAP/CMDB) replacing the endpoint file as source of truth
+- [x] Container image and compose file for -watch mode
 - [ ] Ops dashboard: scan health, expiry timeline, per-team views

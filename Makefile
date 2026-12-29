@@ -2,7 +2,7 @@
 # Author: Tariq Scott
 # Description: Convenience targets for local development, testing and building.
 
-.PHONY: help run build test vet
+.PHONY: help run build test vet docker-build
 
 help: ## Display available commands
 	@echo "Lightkeeper Developer Commands:"
@@ -20,3 +20,6 @@ test: ## Run unit tests across all packages
 
 vet: ## Analyze code for potential correctness and performance bugs
 	go vet ./...
+
+docker-build: ## Build the container image
+	docker build -t lightkeeper:latest .

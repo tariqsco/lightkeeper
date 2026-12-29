@@ -1,0 +1,23 @@
+services:
+  lightkeeper:
+    build: .
+    restart: unless-stopped
+    volumes:
+      # Your endpoint list, read-only. Edit examples/endpoints.txt or
+      # point this at your own file.
+      - ./examples/endpoints.txt:/config/endpoints.txt:ro
+      # Dedupe state and scan history. Named volume so restarts do
+      # not re-alert every rung.
+      - lightkeeper-state:/data
+    command:
+      - -f
+      - /config/endpoints.txt
+      - -state
+      - /data/state.json
+      - -watch
+      - 24h
+      - -webhook
+      - ${LIGHTKEEPER_WEBHOOK:-}
+
+volumes:
+  lightkeeper-state:
