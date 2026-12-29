@@ -37,8 +37,24 @@ Endpoints are scanned concurrently and printed soonest-expiry first.
 Exit status is scriptable: `0` all healthy, `1` any warning or scan
 error, `2` any page-level or expired certificate.
 
-Not built yet: scheduled fleet scans, inventory/ownership lookup,
-alert routing and dedupe, dashboard. Those are the roadmap below.
+With `-state`, scans remember what they have already alerted, so a
+daily run warns once per ladder rung instead of every day:
+
+```bash
+# cron, daily at 00:00 UTC
+lightkeeper -f endpoints.txt -state /var/lib/lightkeeper/state.json -webhook "$SLACK_WEBHOOK"
+
+# or run it as a scheduled process
+lightkeeper -f endpoints.txt -state state.json -watch 24h -webhook "$SLACK_WEBHOOK"
+```
+
+Alerts fire on escalation to a new rung, once per scan-error streak,
+and once when a certificate recovers or is renewed. Notifications go
+to stderr and, with `-webhook`, as Slack-compatible `{"text": ...}`
+JSON. The state file also keeps scan history (last 1000 records).
+
+Not built yet: inventory/ownership lookup and per-team routing,
+dashboard. Those are the roadmap below.
 
 ## The alert ladder
 
@@ -72,11 +88,17 @@ already `WARN-30D`, because that is when the first warning should fire.
   `CertSummary`; nothing above it touches raw x509 types.
 - **Standard library only.** `crypto/tls` and `crypto/x509` do all the
   work. No dependencies to audit.
+- **Dedupe is the product.** A scanner that re-alerts daily trains teams
+  to ignore it. State is one JSON file written atomically; a corrupt
+  state file is a hard error rather than a silent reset that would
+  re-alert everything.
 
 ## Layout
 
 ```
 cmd/lightkeeper/   CLI: concurrent scan, sorted table/JSON report, exit codes
+pkg/alert/         dedupe rules: when a scan earns a notification
+pkg/store/         JSON state file: per-endpoint state + scan history
 examples/          sample endpoint file
 pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 ```
@@ -85,7 +107,7 @@ pkg/certscan/      Classify (the ladder) + Fetch (TLS dial to DTO)
 
 - [x] Scan core: fetch, classify, CLI
 - [x] Endpoint list from a file, JSON output
-- [ ] Scheduled scans with persisted history
-- [ ] Alert dedupe: one warning per rung, not one per scan
+- [x] Scheduled scans with persisted history
+- [x] Alert dedupe: one warning per rung, not one per scan
 - [ ] Ownership routing via inventory (LDAP/CMDB) to Slack/email/on-call
 - [ ] Ops dashboard: scan health, expiry timeline, per-team views
