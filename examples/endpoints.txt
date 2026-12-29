@@ -1,5 +1,7 @@
 # One endpoint per line. Port defaults to 443.
 # Comments and blank lines are ignored.
-google.com
-github.com
-expired.badssl.com   # deliberately expired, for testing the ladder
+# owner= names the team responsible; webhook= routes that endpoint's
+# alerts to the team's channel instead of the global -webhook.
+google.com owner=platform
+github.com owner=platform
+expired.badssl.com owner=testing   # deliberately expired, for testing the ladder

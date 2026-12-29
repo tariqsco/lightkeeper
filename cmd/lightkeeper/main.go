@@ -30,9 +30,9 @@ import (
 )
 
 type result struct {
-	endpoint string
-	summary  certscan.CertSummary
-	err      error
+	target  Target
+	summary certscan.CertSummary
+	err     error
 }
 
 func main() {
@@ -54,12 +54,12 @@ func main() {
 	}
 	flag.Parse()
 
-	endpoints, err := collectEndpoints(flag.Args(), *file)
+	targets, err := collectTargets(flag.Args(), *file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lightkeeper:", err)
 		os.Exit(2)
 	}
-	if len(endpoints) == 0 {
+	if len(targets) == 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -75,7 +75,7 @@ func main() {
 	}
 
 	run := func() int {
-		results := scanAll(endpoints, *timeout)
+		results := scanAll(targets, *timeout)
 		now := time.Now()
 		if st != nil {
 			notify(results, st, *webhook, now)
@@ -116,7 +116,7 @@ func main() {
 // Alert lines go to stderr so -json stdout stays machine-readable.
 func notify(results []result, st *store.Store, webhook string, now time.Time) {
 	for _, r := range results {
-		key := r.endpoint
+		key := r.target.Endpoint
 		if r.err == nil {
 			key = r.summary.Endpoint
 		}
@@ -138,8 +138,8 @@ func notify(results []result, st *store.Store, webhook string, now time.Time) {
 		}
 		message := alertMessage(decision.Kind, r, now)
 		fmt.Fprintln(os.Stderr, message)
-		if webhook != "" {
-			if err := postWebhook(webhook, message); err != nil {
+		if url := webhookFor(r.target, webhook); url != "" {
+			if err := postWebhook(url, message); err != nil {
 				fmt.Fprintln(os.Stderr, "lightkeeper: webhook:", err)
 			}
 		}
@@ -147,15 +147,19 @@ func notify(results []result, st *store.Store, webhook string, now time.Time) {
 }
 
 func alertMessage(kind alert.Kind, r result, now time.Time) string {
+	owner := ""
+	if r.target.Owner != "" {
+		owner = " (owner: " + r.target.Owner + ")"
+	}
 	switch kind {
 	case alert.KindError:
-		return fmt.Sprintf("[ERROR] %s: scan failed: %v", r.endpoint, r.err)
+		return fmt.Sprintf("[ERROR] %s%s: scan failed: %v", r.target.Endpoint, owner, r.err)
 	case alert.KindResolved:
-		return fmt.Sprintf("[RESOLVED] %s: certificate healthy again, expires %s",
-			r.summary.Endpoint, r.summary.NotAfter.Format("2006-01-02"))
+		return fmt.Sprintf("[RESOLVED] %s%s: certificate healthy again, expires %s",
+			r.summary.Endpoint, owner, r.summary.NotAfter.Format("2006-01-02"))
 	default:
-		return fmt.Sprintf("[%s] %s: certificate expires %s (%s remaining), issuer %s",
-			r.summary.Level(now), r.summary.Endpoint,
+		return fmt.Sprintf("[%s] %s%s: certificate expires %s (%s remaining), issuer %s",
+			r.summary.Level(now), r.summary.Endpoint, owner,
 			r.summary.NotAfter.Format("2006-01-02"),
 			formatRemaining(r.summary.Remaining(now)), r.summary.Issuer)
 	}
@@ -189,17 +193,17 @@ func postWebhook(url, message string) error {
 
 // scanAll fetches every endpoint concurrently. A fleet scan is bounded
 // by the slowest endpoint, not the sum of all of them.
-func scanAll(endpoints []string, timeout time.Duration) []result {
-	results := make([]result, len(endpoints))
+func scanAll(targets []Target, timeout time.Duration) []result {
+	results := make([]result, len(targets))
 	var wg sync.WaitGroup
-	for i, endpoint := range endpoints {
+	for i, target := range targets {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			summary, err := certscan.Fetch(ctx, endpoint)
-			results[i] = result{endpoint: endpoint, summary: summary, err: err}
+			summary, err := certscan.Fetch(ctx, target.Endpoint)
+			results[i] = result{target: target, summary: summary, err: err}
 		}()
 	}
 	wg.Wait()
@@ -238,16 +242,32 @@ func exitCode(results []result, now time.Time) int {
 
 func report(out io.Writer, results []result, now time.Time) int {
 	sortResults(results)
+	showOwner := false
+	for _, r := range results {
+		if r.target.Owner != "" {
+			showOwner = true
+		}
+	}
+	ownerCol := func(owner string) string {
+		if !showOwner {
+			return ""
+		}
+		if owner == "" {
+			owner = "-"
+		}
+		return owner + "\t"
+	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "LEVEL\tENDPOINT\tEXPIRES\tREMAINING\tISSUER")
+	fmt.Fprintln(w, "LEVEL\tENDPOINT\t"+ownerCol("OWNER")+"EXPIRES\tREMAINING\tISSUER")
 	for _, r := range results {
 		if r.err != nil {
-			fmt.Fprintf(w, "ERROR\t%s\t-\t-\t%v\n", r.endpoint, r.err)
+			fmt.Fprintf(w, "ERROR\t%s\t%s-\t-\t%v\n", r.target.Endpoint, ownerCol(r.target.Owner), r.err)
 			continue
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s%s\t%s\t%s\n",
 			r.summary.Level(now),
 			r.summary.Endpoint,
+			ownerCol(r.target.Owner),
 			r.summary.NotAfter.Format("2006-01-02"),
 			formatRemaining(r.summary.Remaining(now)),
 			r.summary.Issuer,
@@ -265,6 +285,7 @@ func report(out io.Writer, results []result, now time.Time) int {
 // to reimplement the ladder.
 type jsonResult struct {
 	Endpoint         string   `json:"endpoint"`
+	Owner            string   `json:"owner,omitempty"`
 	Level            string   `json:"level"`
 	Subject          string   `json:"subject,omitempty"`
 	DNSNames         []string `json:"dnsNames,omitempty"`
@@ -283,7 +304,8 @@ func reportJSON(out io.Writer, results []result, now time.Time) int {
 	for _, r := range results {
 		if r.err != nil {
 			rows = append(rows, jsonResult{
-				Endpoint: r.endpoint,
+				Endpoint: r.target.Endpoint,
+				Owner:    r.target.Owner,
 				Level:    "ERROR",
 				Error:    r.err.Error(),
 			})
@@ -291,6 +313,7 @@ func reportJSON(out io.Writer, results []result, now time.Time) int {
 		}
 		rows = append(rows, jsonResult{
 			Endpoint:         r.summary.Endpoint,
+			Owner:            r.target.Owner,
 			Level:            r.summary.Level(now).String(),
 			Subject:          r.summary.Subject,
 			DNSNames:         r.summary.DNSNames,

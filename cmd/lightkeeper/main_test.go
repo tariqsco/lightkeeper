@@ -16,66 +16,70 @@ import (
 	"github.com/tariqsco/lightkeeper/pkg/certscan"
 )
 
-func TestParseEndpoints(t *testing.T) {
+func TestParseTargets(t *testing.T) {
 	input := `# production
-api.example.com        # owned by platform
-example.com:8443
+api.example.com owner=platform webhook=https://hooks.example.com/platform
+example.com:8443 owner=web-team
 
    spaced.example.com
 # trailing comment only
 `
-	got, err := parseEndpoints(strings.NewReader(input))
+	got, err := parseTargets(strings.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"api.example.com", "example.com:8443", "spaced.example.com"}
+	want := []Target{
+		{Endpoint: "api.example.com", Owner: "platform", Webhook: "https://hooks.example.com/platform"},
+		{Endpoint: "example.com:8443", Owner: "web-team"},
+		{Endpoint: "spaced.example.com"},
+	}
 	if len(got) != len(want) {
-		t.Fatalf("parseEndpoints = %v, want %v", got, want)
+		t.Fatalf("parseTargets = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("endpoint %d = %q, want %q", i, got[i], want[i])
+			t.Errorf("target %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }
 
-func TestCollectEndpointsMergesAndDedupes(t *testing.T) {
+func TestCollectTargetsMergesAndDedupes(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "endpoints.txt")
 	if err := os.WriteFile(file, []byte("b.example.com\na.example.com\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := collectEndpoints([]string{"a.example.com", "c.example.com"}, file)
+	got, err := collectTargets([]string{"a.example.com", "c.example.com"}, file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"a.example.com", "c.example.com", "b.example.com"}
 	if len(got) != len(want) {
-		t.Fatalf("collectEndpoints = %v, want %v", got, want)
+		t.Fatalf("collectTargets = %v, want %v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("endpoint %d = %q, want %q", i, got[i], want[i])
+		if got[i].Endpoint != want[i] {
+			t.Errorf("endpoint %d = %q, want %q", i, got[i].Endpoint, want[i])
 		}
 	}
 }
 
-func TestCollectEndpointsMissingFile(t *testing.T) {
-	if _, err := collectEndpoints(nil, filepath.Join(t.TempDir(), "nope.txt")); err == nil {
-		t.Fatal("collectEndpoints with missing file succeeded, want error")
+func TestCollectTargetsMissingFile(t *testing.T) {
+	if _, err := collectTargets(nil, filepath.Join(t.TempDir(), "nope.txt")); err == nil {
+		t.Fatal("collectTargets with missing file succeeded, want error")
 	}
 }
 
 func sampleResults(now time.Time) []result {
 	return []result{
-		{endpoint: "ok.example.com", summary: certscan.CertSummary{
+		{target: Target{Endpoint: "ok.example.com", Owner: "platform"}, summary: certscan.CertSummary{
 			Endpoint: "ok.example.com:443", Issuer: "CN=Test CA",
 			NotBefore: now.Add(-24 * time.Hour), NotAfter: now.Add(90 * 24 * time.Hour),
 		}},
-		{endpoint: "expired.example.com", summary: certscan.CertSummary{
+		{target: Target{Endpoint: "expired.example.com"}, summary: certscan.CertSummary{
 			Endpoint: "expired.example.com:443", Issuer: "CN=Test CA",
 			NotBefore: now.Add(-48 * time.Hour), NotAfter: now.Add(-time.Hour),
 		}},
-		{endpoint: "down.example.com", err: errors.New("dial: connection refused")},
+		{target: Target{Endpoint: "down.example.com"}, err: errors.New("dial: connection refused")},
 	}
 }
 
@@ -147,5 +151,26 @@ func TestPostWebhook(t *testing.T) {
 	}
 	if payload["text"] != "[PAGE-1D] api.example.com:443 expires soon" {
 		t.Errorf("webhook payload = %q", gotBody)
+	}
+}
+
+func TestParseTargetsRejectsBadAttributes(t *testing.T) {
+	for _, input := range []string{
+		"api.example.com onwer=platform\n", // typo must not silently unroute alerts
+		"api.example.com owner\n",
+		"api.example.com owner=\n",
+	} {
+		if _, err := parseTargets(strings.NewReader(input)); err == nil {
+			t.Errorf("parseTargets(%q) succeeded, want error", input)
+		}
+	}
+}
+
+func TestWebhookFor(t *testing.T) {
+	if got := webhookFor(Target{Webhook: "https://team.example.com"}, "https://global.example.com"); got != "https://team.example.com" {
+		t.Errorf("webhookFor with override = %q, want team webhook", got)
+	}
+	if got := webhookFor(Target{}, "https://global.example.com"); got != "https://global.example.com" {
+		t.Errorf("webhookFor without override = %q, want global webhook", got)
 	}
 }
