@@ -1,0 +1,5 @@
+# One endpoint per line. Port defaults to 443.
+# Comments and blank lines are ignored.
+google.com
+github.com
+expired.badssl.com   # deliberately expired, for testing the ladder
